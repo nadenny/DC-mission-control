@@ -2326,7 +2326,7 @@ At most 18 lines. Order them the way a student would meet them.`,
 
 const DECK_KEY='dc_decks_v1';
 const BP_KEY='dc_blueprint_v1';
-const DECK_CHAR_CAP=45000;        // per deck, keeps the request sane
+const DECK_CHAR_CAP=90000;        // per deck; past this, the wordiest slides are shortened (no slide is dropped)
 
 const BP_TYPES=[
   ['mc','Multiple choice',12],
@@ -2367,21 +2367,69 @@ function persistBP(){ try{localStorage.setItem(BP_KEY,JSON.stringify(blueprint))
 /* ── PPTX text extraction (a .pptx is a zip of XML) ── */
 async function extractPptx(file){
   const zip=await JSZip.loadAsync(await file.arrayBuffer());
-  const names=Object.keys(zip.files)
-    .filter(n=>/^ppt\/slides\/slide\d+\.xml$/.test(n))
-    .sort((a,b)=>parseInt(a.match(/\d+/)[0])-parseInt(b.match(/\d+/)[0]));
-  const notesOf=async n=>{
-    const nf='ppt/notesSlides/notesSlide'+n+'.xml';
-    if(!zip.files[nf])return '';
-    return xmlText(await zip.files[nf].async('string'));
+  const read=async p=>zip.files[p]?zip.files[p].async('string'):'';
+  /* The file names (slide7.xml) are NOT the order you see in PowerPoint once
+     slides have been moved or inserted; presentation.xml holds the real order. */
+  let names=[];
+  try{
+    const pres=await read('ppt/presentation.xml');
+    const rels=await read('ppt/_rels/presentation.xml.rels');
+    const target={};
+    for(const m of rels.matchAll(/<Relationship\b[^>]*>/g)){
+      const id=(m[0].match(/\bId="([^"]+)"/)||[])[1], t=(m[0].match(/\bTarget="([^"]+)"/)||[])[1];
+      if(id&&t)target[id]=t;
+    }
+    for(const m of pres.matchAll(/<p:sldId\b[^>]*>/g)){
+      const rid=(m[0].match(/\br:id="([^"]+)"/)||[])[1];
+      const t=target[rid]; if(!t)continue;
+      const p=t.startsWith('/')?t.slice(1):'ppt/'+t.replace(/^\.\//,'');
+      if(zip.files[p])names.push(p);
+    }
+  }catch(e){ names=[]; }
+  if(!names.length){
+    names=Object.keys(zip.files)
+      .filter(n=>/^ppt\/slides\/slide\d+\.xml$/.test(n))
+      .sort((a,b)=>parseInt(a.match(/\d+/)[0])-parseInt(b.match(/\d+/)[0]));
+  }
+  /* Each slide's notes are linked from that slide's own .rels file */
+  const notesOf=async slidePath=>{
+    const relsPath=slidePath.replace(/slides\/(slide\d+\.xml)$/,'slides/_rels/$1.rels');
+    const rels=await read(relsPath);
+    const m=rels.match(/Target="([^"]*notesSlide\d+\.xml)"/);
+    if(!m)return '';
+    const p=m[1].startsWith('/')?m[1].slice(1):'ppt/'+m[1].replace(/^\.\.\//,'');
+    return xmlText(await read(p));
   };
   const out=[];
   for(let i=0;i<names.length;i++){
-    const body=xmlText(await zip.files[names[i]].async('string'));
-    const notes=await notesOf(i+1);
-    if(body||notes)out.push({n:out.length+1,text:body,notes:notes.slice(0,400)});
+    const body=xmlText(await read(names[i]));
+    const notes=await notesOf(names[i]);
+    if(body||notes)out.push({n:i+1,text:body,notes:notes.slice(0,400)});
   }
   return out;
+}
+
+/* Fit a deck under the size cap WITHOUT dropping the last slides: find the
+   per-slide length limit that fits, so only the wordiest slides get shortened. */
+function fitSlides(slides,cap){
+  const line=(s,lim)=>{
+    let t=s.text, n=s.notes;
+    if(lim!=null){
+      if(t.length>lim)t=t.slice(0,lim)+'…';
+      const room=Math.max(0,lim-t.length);
+      n=n.length>room?(room>40?n.slice(0,room)+'…':''):n;
+    }
+    return `[slide ${s.n}] ${t}${n?`  (notes: ${n})`:''}`;
+  };
+  const join=lim=>slides.map(s=>line(s,lim)).join('\n');
+  let full=join(null);
+  if(full.length<=cap)return {text:full,trimmed:false};
+  let lo=20, hi=Math.max(...slides.map(s=>s.text.length+s.notes.length)), best=join(lo);
+  while(lo<=hi){
+    const mid=(lo+hi)>>1, t=join(mid);
+    if(t.length<=cap){best=t;lo=mid+1;}else hi=mid-1;
+  }
+  return {text:best.slice(0,cap),trimmed:true};
 }
 function xmlText(xml){
   const parts=[];
@@ -2417,11 +2465,10 @@ async function addDecks(ev){
         deckOut(`No text found in "${f.name}" — if the slides are pictures of text I can't read them.`);
         continue;
       }
-      let text=slides.map(s=>`[slide ${s.n}] ${s.text}${s.notes?`  (notes: ${s.notes})`:''}`).join('\n');
-      const truncated=text.length>DECK_CHAR_CAP;
-      if(truncated)text=text.slice(0,DECK_CHAR_CAP);
+      const fit=fitSlides(slides,DECK_CHAR_CAP);
+      const text=fit.text, truncated=fit.trimmed;
       decks.push({id:'dk'+Date.now()+Math.random().toString(36).slice(2,5),
-        name:deckLabel(f.name), slides:slides.length, chars:text.length, truncated, text});
+        name:deckLabel(f.name), slides:slides.length, chars:text.length, truncated, text, v:2});
     }catch(e){
       deckOut(`Could not open "${f.name}": ${e.message}`);
     }
@@ -2447,7 +2494,7 @@ function renderDecks(){
   list.innerHTML=`<div style="margin-top:.6rem">`+decks.map(d=>`
     <div class="deck-row">
       <input class="deck-name" value="${esc(d.name)}" oninput="renameDeck('${d.id}',this.value)" title="Name this chapter">
-      <span class="deck-meta">${d.slides} sl${d.truncated?' ✂':''}</span>
+      <span class="deck-meta" title="${d.truncated?(d.v>=2?'Very long deck: the wordiest slides were shortened so every slide fits':'Loaded before the fix: the last slides were cut off. Remove this deck and add it again.'):''}">${d.slides} sl${d.truncated?(d.v>=2?' ✂':' ⚠ re-add'):''}</span>
       <button class="icon-btn danger" onclick="delDeck('${d.id}')" title="Remove">×</button>
     </div>`).join('')+
     `<button class="mini-btn" onclick="clearDecks()" style="border-color:var(--edge);color:var(--chalk3);margin-top:6px">Remove all slides</button></div>`;
@@ -2497,6 +2544,29 @@ function renderBPGap(){
 /* ── Slide context sent to the model ── */
 function deckContext(){
   return decks.map(d=>`=== ${d.name} (${d.slides} slides) ===\n${d.text}`).join('\n\n');
+}
+/* Models drift toward the start of long slide decks. Split every deck into
+   blocks of about ten slides and say how many questions each block gets,
+   so the back half of a 50-slide deck is covered as well as the front. */
+function coveragePlan(total){
+  const blocks=[];
+  decks.forEach(d=>{
+    const nums=[...String(d.text||'').matchAll(/^\[slide (\d+)\]/gm)].map(m=>+m[1]);
+    if(!nums.length)return;
+    const per=Math.ceil(nums.length/Math.ceil(nums.length/10));
+    for(let i=0;i<nums.length;i+=per){
+      const part=nums.slice(i,i+per);
+      blocks.push({deck:d.name,from:part[0],to:part[part.length-1],w:part.length});
+    }
+  });
+  if(blocks.length<2)return '';
+  const W=blocks.reduce((a,b)=>a+b.w,0);
+  // tiny random tiebreak: small top-ups shouldn't always land on the first blocks
+  blocks.forEach(b=>{b.exact=total*b.w/W+Math.random()*1e-6;b.q=Math.floor(b.exact);});
+  let left=total-blocks.reduce((a,b)=>a+b.q,0);
+  [...blocks].sort((a,b)=>(b.exact-b.q)-(a.exact-a.q)).forEach(b=>{if(left>0){b.q++;left--;}});
+  return `\nCOVERAGE — spread the questions across the slides like this. The last slides of each deck must get as many questions as the first ones; do not stop drawing from a deck halfway through.\n`+
+    blocks.map(b=>`- ${b.deck}, slides ${b.from}–${b.to}: ${b.q} question${b.q===1?'':'s'}`).join('\n')+'\n';
 }
 function existingQsBrief(){
   const real=questions.filter(q=>q.type!=='section'&&(q.text||'').trim());
@@ -2587,7 +2657,7 @@ Chapters: ${names}${unit?`\nUnit: ${unit}`:''}
 
 Write exactly:
 - ${bpRequest(counts)}
-${honorsRule()}${mode_!=='replace'?existingQsBrief():''}
+${coveragePlan(total)}${honorsRule()}${mode_!=='replace'?existingQsBrief():''}
 SLIDE CONTENT
 ${deckContext()}
 
