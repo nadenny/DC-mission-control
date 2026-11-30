@@ -718,7 +718,7 @@ h1 em {
 
 </style>
 <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Outfit:wght@300;400;500;600;700&family=Bebas+Neue&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="dc_theme.css">
+<link rel="stylesheet" href="dc_theme.css?v=2">
 </head>
 <body>
 
@@ -1058,6 +1058,7 @@ h1 em {
         <div class="card-title">Chapter agenda</div>
         <div class="card-sub">Map a chapter day by day, then post it for students</div>
       </div>
+      <button class="out-btn" onclick="newAgenda()" style="margin-right:6px">+ New agenda</button>
       <button class="out-btn" onclick="importHattieUnit(this)">↓ Import from Hattie</button>
     </div>
     <div class="card-body">
@@ -1154,6 +1155,7 @@ h1 em {
       <button class="out-btn" onclick="downloadAgendaHTML()">Download .html</button>
       <button class="out-btn" onclick="printAgenda()">Print / PDF</button>
       <div style="flex:1"></div>
+      <button class="out-btn" onclick="newAgenda()">New</button>
       <button class="out-btn" onclick="saveAgenda()">Save</button>
       <button class="out-btn" onclick="openAgendaLib()">Open</button>
     </div>
@@ -2559,6 +2561,35 @@ function openAgendaLib(){
 
   persistCA();renderDays();renderAgendaOut();
   flashCA('Loaded: '+e.title+note);
+}
+
+/* Start a blank agenda. Offers to save the current one first, so nothing is
+   lost; saved agendas in the library are never touched. Course, meeting
+   pattern, level and days off are kept, since the next chapter usually shares them. */
+function newAgenda(){
+  const val=id=>(document.getElementById(id)||{}).value||'';
+  const title=val('ca-title').trim(), course=val('ca-course').trim();
+  const hasWork=title||val('ca-note').trim()||
+    caDays.some(d=>(d.topic||'').trim()||(d.hw||'').trim()||(d.items||[]).some(it=>(it.t||'').trim()));
+  if(hasWork){
+    const saved=caLib.find(x=>x.title===title&&x.course===course);
+    const upToDate=saved&&JSON.stringify(saved.days)===JSON.stringify(caDays)&&
+      CA_FIELDS.every(f=>(saved[f]||'')===val('ca-'+f));
+    if(!upToDate){
+      if(title&&confirm('Save "'+title+'" to your agendas before starting a new one?\n\nOK = save it, then start fresh\nCancel = more choices')){
+        saveAgenda();
+      }else if(!confirm((title?'Start fresh WITHOUT saving "'+title+'"?':'This agenda has no title, so it can\'t be saved.\nStart fresh anyway?')+'\n\nThe current agenda will be cleared.')){
+        return;
+      }
+    }
+  }
+  ['ca-title','ca-start','ca-note'].forEach(id=>{const el=document.getElementById(id); if(el)el.value='';});
+  const n=Math.max(1,+val('ca-days')||8);
+  caDays=[];
+  for(let i=0;i<n;i++)caDays.push(blankDay(i+1));
+  reflowDates();
+  const t=document.getElementById('ca-title'); if(t){t.scrollIntoView({block:'center'});t.focus();}
+  flashCA('New agenda started');
 }
 
 /* ── Import a unit plan from the Hattie planner ── */

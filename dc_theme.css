@@ -72,6 +72,12 @@
     border-bottom:1px solid var(--dc-border2);
   }
 
+  /* Class agenda: the preview is exactly what students get in Schoology
+     (dark text on white), so show it on a white page instead of the dark one. */
+  html[data-dc="meeting"] #ca-preview{background:#fff;color:#1a1a1a;border-radius:6px;padding:1.25rem 1.5rem;box-shadow:0 1px 4px rgba(0,0,0,.45)}
+  /* Item-type dropdowns were coloured with the dark print colours */
+  html[data-dc="meeting"] .ca-item-k{color:var(--dc-ink) !important}
+
   /* ── Semester checklist ── */
   html[data-dc="checklist"]{
     --bg:var(--dc-bg); --surface:var(--dc-panel);
