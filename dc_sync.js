@@ -96,6 +96,11 @@ function chip(state,label,detail){
   if(!pill){
     pill=document.createElement('button');
     pill.type='button';
+    pill.className='dc-sync-pill';
+    /* Never print the chip on worksheets, tests, reports or PDFs */
+    const ps=document.createElement('style');
+    ps.textContent='@media print{.dc-sync-pill{display:none!important}}';
+    (document.head||document.documentElement).appendChild(ps);
     pill.setAttribute('aria-label','Cloud sync status');
     pill.style.cssText='position:fixed;right:12px;bottom:12px;z-index:9999;display:flex;align-items:center;gap:6px;'+
       'font:500 10px/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;'+
