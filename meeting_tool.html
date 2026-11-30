@@ -622,6 +622,21 @@ h1 em {
 
   /* Checkbox row wraps cleanly */
   #tab-notes label { font-size: 13.5px; padding: 5px 0; }
+  /* Live listening */
+  .ls-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 6px}
+  .ls-btn{font-family:'Outfit',sans-serif;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;border:1px solid var(--rule);background:var(--paper2,#f4f1ea);color:var(--ink);cursor:pointer}
+  .ls-btn:hover{border-color:var(--ink3)}
+  .ls-btn:disabled{opacity:.5;cursor:not-allowed}
+  #ls-start.on{border-color:#F87171;color:#F87171}
+  .ls-status{flex:1;min-width:200px;font-size:11.5px;color:var(--ink3);line-height:1.45}
+  .ls-status .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#EF4444;margin-right:6px;vertical-align:0;animation:lsPulse 1.2s infinite}
+  .ls-status.paused .dot{background:#FBBF24;animation:none}
+  @keyframes lsPulse{50%{opacity:.25}}
+  .ls-live{font-size:12.5px;font-style:italic;color:var(--ink3);min-height:0;margin-bottom:4px}
+  .ls-live:empty{display:none}
+  .ls-draft{font-size:12px;color:var(--ink2);background:var(--tint-gold,#F5EDD8);border:1px solid var(--tint-gold-bd,#E3D2A6);border-radius:5px;padding:6px 10px;margin-bottom:6px}
+  .ls-draft button{background:none;border:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;padding:0 0 0 6px}
+  @media print{.ls-bar,.ls-live,.ls-draft{display:none!important}}
   #tab-notes input[type="checkbox"] { width: 18px; height: 18px; }
 }
 
@@ -947,6 +962,14 @@ h1 em {
       <div class="field-row full">
         <div class="field">
           <label>Raw notes</label>
+          <div class="ls-bar" id="ls-bar">
+            <button type="button" class="ls-btn" id="ls-start" onclick="lsStart()">🎙 Start listening</button>
+            <button type="button" class="ls-btn" id="ls-pause" onclick="lsPause()" style="display:none">⏸ Pause</button>
+            <button type="button" class="ls-btn" id="ls-stop" onclick="lsStop()" style="display:none">■ Stop</button>
+            <span class="ls-status" id="ls-status">Claude can take the notes: it types what it hears here, then "Clean these notes" writes them up. Let people know it's on.</span>
+          </div>
+          <div class="ls-live" id="ls-live"></div>
+          <div class="ls-draft" id="ls-draft" style="display:none"></div>
           <textarea id="nt-raw" style="min-height:200px" placeholder="Talked about physics first - gerry wants to move faster, others unsure. need to visit schools. Someone mentioned FCI assessment. Academic support numbers look ok. Reassessment - students abusing it? Cap at 2. Action: denny to email admin about finals schedule. Next meeting oct 6."></textarea>
         </div>
       </div>
@@ -1537,7 +1560,8 @@ window.addEventListener('load', () => {
     ['people',   ()=>{ loadPeople(); renderCatPicker(); refreshNameList(); renderPeople();
                        const pd=document.getElementById('pe-date');
                        if(pd) pd.value=new Date().toISOString().slice(0,10); }],
-    ['class',    loadCA]
+    ['class',    loadCA],
+    ['listen',   initListen]
   ];
   boot.forEach(([name,fn])=>{
     try{ fn(); }catch(e){ console.warn('init failed:',name,e); }
@@ -1704,6 +1728,152 @@ function renderAgendaOutput(text) {
     </div>`;
 }
 
+// ── LIVE LISTENING ──
+/* The browser's own speech-to-text (Chrome / Edge) types what it hears into
+   the Raw notes box; "Clean these notes" then has Claude write it up.
+   No audio is kept. The text is autosaved as a draft (dc_notes_draft_v1) so a
+   refresh or crash mid-meeting can't lose it. */
+const LS_DRAFT_KEY='dc_notes_draft_v1';
+const LS_SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let lsRec=null, lsState='off', lsHeard=false, lsStartedAt=0, lsLastStamp=0, lsTimer=null, lsWake=null, lsErrors=0, lsDraftT=null;
+
+function lsEl(id){return document.getElementById(id);}
+function lsClock(){return new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});}
+function lsElapsed(){const s=Math.floor((Date.now()-lsStartedAt)/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
+
+function initListen(){
+  const ta=lsEl('nt-raw');
+  if(ta)ta.addEventListener('input',lsSaveDraftSoon);
+  if(!LS_SR){
+    lsEl('ls-start').disabled=true;
+    lsEl('ls-status').textContent='Listening works in Chrome or Edge on a laptop. You can still type or paste notes here.';
+  }
+  // Offer back notes from a meeting that was interrupted (refresh, crash, closed tab)
+  let d=null; try{d=JSON.parse(localStorage.getItem(LS_DRAFT_KEY));}catch(e){}
+  if(d&&d.text&&ta&&!ta.value.trim()&&Date.now()-d.at<3*86400e3){
+    ta.value=d.text; lsHeard=!!d.heard;
+    ['date','type','attendees'].forEach(f=>{const el=lsEl('nt-'+f); if(el&&d[f]&&!el.value)el.value=d[f];});
+    const box=lsEl('ls-draft');
+    box.innerHTML='Brought back your unfinished notes from '+new Date(d.at).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'})+'.<button type="button" onclick="lsDiscardDraft()">Clear them</button>';
+    box.style.display='';
+  }
+}
+function lsSaveDraftSoon(){clearTimeout(lsDraftT);lsDraftT=setTimeout(lsSaveDraft,800);}
+function lsSaveDraft(){
+  const ta=lsEl('nt-raw'); if(!ta)return;
+  try{
+    if(!ta.value.trim()){localStorage.removeItem(LS_DRAFT_KEY);return;}
+    localStorage.setItem(LS_DRAFT_KEY,JSON.stringify({text:ta.value,heard:lsHeard,at:Date.now(),
+      date:lsEl('nt-date').value,type:lsEl('nt-type').value,attendees:lsEl('nt-attendees').value}));
+  }catch(e){}
+}
+function lsDiscardDraft(){
+  if(!confirm('Clear the brought-back notes from the box?'))return;
+  lsEl('nt-raw').value=''; lsHeard=false;
+  try{localStorage.removeItem(LS_DRAFT_KEY);}catch(e){}
+  lsEl('ls-draft').style.display='none';
+}
+
+/* Add heard text to the end of the box without disturbing anything you're typing */
+function lsAppend(text){
+  const ta=lsEl('nt-raw'); text=text.trim(); if(!text)return;
+  const typing=document.activeElement===ta, s=ta.selectionStart, e=ta.selectionEnd;
+  let add='';
+  if(!lsLastStamp||Date.now()-lsLastStamp>60000){        // a time mark about once a minute
+    add+=(ta.value.trim()?'\n\n':'')+'['+lsClock()+'] ';
+    lsLastStamp=Date.now();
+  }else add+=' ';
+  ta.value=ta.value.replace(/\s+$/,'')+add+text.charAt(0).toUpperCase()+text.slice(1)+(/[.?!]$/.test(text)?'':'.');
+  if(typing)ta.setSelectionRange(s,e); else ta.scrollTop=ta.scrollHeight;
+  lsHeard=true; lsSaveDraftSoon();
+}
+
+function lsMakeRec(){
+  const r=new LS_SR();
+  r.continuous=true; r.interimResults=true; r.lang='en-US';
+  r.onresult=ev=>{
+    let interim='';
+    for(let i=ev.resultIndex;i<ev.results.length;i++){
+      const res=ev.results[i];
+      if(res.isFinal)lsAppend(res[0].transcript); else interim+=res[0].transcript;
+    }
+    lsEl('ls-live').textContent=interim?'…'+interim:'';
+    lsErrors=0;
+  };
+  r.onerror=ev=>{
+    if(ev.error==='no-speech'||ev.error==='aborted')return;
+    if(ev.error==='not-allowed'||ev.error==='service-not-allowed'){
+      lsStop(true);
+      lsEl('ls-status').textContent='The microphone is blocked. Click the 🔒 / mic icon in the address bar, allow the microphone for this site, then try again.';
+      return;
+    }
+    if(ev.error==='audio-capture'){lsStop(true);lsEl('ls-status').textContent='No microphone found. Plug one in or check your sound settings.';return;}
+    lsErrors++;   // 'network' etc. — onend will retry
+  };
+  // Chrome ends recognition after silences or ~a minute: quietly restart while still listening
+  r.onend=()=>{
+    lsEl('ls-live').textContent='';
+    if(lsState!=='on')return;
+    if(lsErrors>5){lsPause('Lost the connection to speech-to-text (it needs the internet). Click ▶ Resume to try again.');return;}
+    setTimeout(lsKick, lsErrors?1500:150);
+  };
+  return r;
+}
+/* start() throws if the previous session hasn't finished closing — retry briefly */
+function lsKick(tries){
+  if(lsState!=='on')return;
+  try{lsRec.start();}catch(e){ if((tries||0)<10)setTimeout(()=>lsKick((tries||0)+1),300); }
+}
+let lsNote='';
+
+function lsUpdateUI(){
+  const on=lsState==='on', paused=lsState==='paused', active=on||paused;
+  const start=lsEl('ls-start'), pause=lsEl('ls-pause'), stop=lsEl('ls-stop'), st=lsEl('ls-status');
+  start.style.display=active?'none':''; start.classList.toggle('on',false);
+  pause.style.display=active?'':'none'; pause.textContent=paused?'▶ Resume':'⏸ Pause';
+  stop.style.display=active?'':'none';
+  st.classList.toggle('paused',paused);
+  if(on)st.innerHTML='<span class="dot"></span>Listening · '+lsElapsed()+' — keep this tab open. You can type in the box too.';
+  else if(paused)st.innerHTML='<span class="dot"></span>'+(lsNote?escapeHtml(lsNote):'Paused · '+lsElapsed()+' — nothing is being heard.');
+}
+
+async function lsStart(){
+  if(!LS_SR)return;
+  if(!lsStartedAt)lsStartedAt=Date.now();
+  lsLastStamp=0; lsErrors=0; lsNote='';
+  lsRec=lsRec||lsMakeRec();
+  lsState='on';
+  lsKick();
+  try{ if(navigator.wakeLock)lsWake=await navigator.wakeLock.request('screen'); }catch(e){}
+  clearInterval(lsTimer); lsTimer=setInterval(lsUpdateUI,1000);
+  lsUpdateUI();
+}
+function lsPause(note){
+  if(lsState==='paused'&&typeof note!=='string'){lsStart();return;}
+  lsState='paused'; lsNote=typeof note==='string'?note:'';
+  try{lsRec&&lsRec.stop();}catch(e){}
+  lsUpdateUI();
+}
+function lsStop(silent){
+  lsState='off';
+  try{lsRec&&lsRec.stop();}catch(e){}
+  clearInterval(lsTimer);
+  try{lsWake&&lsWake.release();}catch(e){} lsWake=null;
+  lsEl('ls-live').textContent='';
+  lsSaveDraft();
+  const mins=lsStartedAt?Math.max(1,Math.round((Date.now()-lsStartedAt)/60000)):0;
+  lsStartedAt=0;
+  lsUpdateUI();
+  if(!silent)lsEl('ls-status').textContent='Stopped after about '+mins+' min. Fix any names it misheard, add attendees below, then click "Clean these notes".';
+}
+// Screen lock is dropped when the tab is hidden; ask again when it comes back
+document.addEventListener('visibilitychange',async()=>{
+  if(document.visibilityState==='visible'&&lsState==='on'&&navigator.wakeLock){
+    try{lsWake=await navigator.wakeLock.request('screen');}catch(e){}
+  }
+});
+window.addEventListener('beforeunload',e=>{ if(lsState!=='off'){lsSaveDraft();e.preventDefault();e.returnValue='';} });
+
 // ── NOTES CLEANER ──
 async function runNotes() {
   const raw       = document.getElementById('nt-raw').value.trim();
@@ -1738,6 +1908,7 @@ Meeting: ${type}
 ${date ? `Date: ${date}` : ''}
 ${attendees ? `Attendees: ${attendees}` : ''}
 
+${lsHeard ? `These notes include an automatic speech-to-text transcript of the meeting. Expect misheard words (fix them only when the meaning is obvious, e.g. names from the attendee list or school terms), missing punctuation, and no speaker labels — work out who said or owns something only when the transcript makes it clear; otherwise say it is unclear. Leave out small talk and side conversation.\n` : ''}
 Raw notes:
 ${raw}
 
@@ -1835,6 +2006,8 @@ function saveToArchive(kind, btn) {
   }
 
   persistArchive();
+  // The notes are safely in the archive now, so the unfinished-notes draft can go
+  if (!isAgenda) { try { localStorage.removeItem('dc_notes_draft_v1'); } catch(e) {} const db=document.getElementById('ls-draft'); if(db) db.style.display='none'; }
   if (btn) {
     const orig = btn.textContent;
     btn.textContent = '✓ Saved to archive';
