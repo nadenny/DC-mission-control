@@ -622,23 +622,25 @@ h1 em {
 
   /* Checkbox row wraps cleanly */
   #tab-notes label { font-size: 13.5px; padding: 5px 0; }
-  /* Live listening */
-  .ls-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 6px}
-  .ls-btn{font-family:'Outfit',sans-serif;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;border:1px solid var(--rule);background:var(--paper2,#f4f1ea);color:var(--ink);cursor:pointer}
-  .ls-btn:hover{border-color:var(--ink3)}
-  .ls-btn:disabled{opacity:.5;cursor:not-allowed}
-  #ls-start.on{border-color:#F87171;color:#F87171}
-  .ls-status{flex:1;min-width:200px;font-size:11.5px;color:var(--ink3);line-height:1.45}
-  .ls-status .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#EF4444;margin-right:6px;vertical-align:0;animation:lsPulse 1.2s infinite}
-  .ls-status.paused .dot{background:#FBBF24;animation:none}
-  @keyframes lsPulse{50%{opacity:.25}}
-  .ls-live{font-size:12.5px;font-style:italic;color:var(--ink3);min-height:0;margin-bottom:4px}
-  .ls-live:empty{display:none}
-  .ls-draft{font-size:12px;color:var(--ink2);background:var(--tint-gold,#F5EDD8);border:1px solid var(--tint-gold-bd,#E3D2A6);border-radius:5px;padding:6px 10px;margin-bottom:6px}
-  .ls-draft button{background:none;border:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;padding:0 0 0 6px}
-  @media print{.ls-bar,.ls-live,.ls-draft{display:none!important}}
   #tab-notes input[type="checkbox"] { width: 18px; height: 18px; }
 }
+
+/* ── LIVE LISTENING (Notes cleaner + People log) ── */
+.ls-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 6px}
+.ls-btn{font-family:'Outfit',sans-serif;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;border:1px solid var(--rule);background:var(--paper2,#f4f1ea);color:var(--ink);cursor:pointer;line-height:1.2}
+.ls-btn:hover{border-color:var(--ink3)}
+.ls-btn:disabled{opacity:.5;cursor:not-allowed}
+.ls-status{flex:1;min-width:200px;font-size:11.5px;color:var(--ink3);line-height:1.45}
+.ls-status .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#EF4444;margin-right:6px;vertical-align:0;animation:lsPulse 1.2s infinite}
+.ls-status.paused .dot{background:#FBBF24;animation:none}
+@keyframes lsPulse{50%{opacity:.25}}
+.ls-live{font-size:12.5px;font-style:italic;color:var(--ink3);margin-bottom:4px}
+.ls-live:empty{display:none}
+.ls-draft{font-size:12px;color:var(--ink2);background:var(--tint-gold,#F5EDD8);border:1px solid var(--tint-gold-bd,#E3D2A6);border-radius:5px;padding:6px 10px;margin-bottom:6px}
+.ls-draft button{background:none;border:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;padding:0 0 0 6px}
+.pe-undo{font-size:11.5px;color:var(--ink3);margin:4px 0 6px}
+.pe-undo button{background:none;border:none;color:var(--ink2);text-decoration:underline;cursor:pointer;font:inherit;padding:0 0 0 4px}
+@media print{.ls-bar,.ls-live,.ls-draft,.pe-undo{display:none!important}}
 
 /* Very narrow phones */
 @media (max-width: 380px) {
@@ -963,7 +965,7 @@ h1 em {
         <div class="field">
           <label>Raw notes</label>
           <div class="ls-bar" id="ls-bar">
-            <button type="button" class="ls-btn" id="ls-start" onclick="lsStart()">🎙 Start listening</button>
+            <button type="button" class="ls-btn" id="ls-start" onclick="lsStart('ls')">🎙 Start listening</button>
             <button type="button" class="ls-btn" id="ls-pause" onclick="lsPause()" style="display:none">⏸ Pause</button>
             <button type="button" class="ls-btn" id="ls-stop" onclick="lsStop()" style="display:none">■ Stop</button>
             <span class="ls-status" id="ls-status">Claude can take the notes: it types what it hears here, then "Clean these notes" writes them up. Let people know it's on.</span>
@@ -1219,6 +1221,15 @@ h1 em {
       <div class="field-row full">
         <div class="field">
           <label>What happened</label>
+          <div class="ls-bar">
+            <button type="button" class="ls-btn" id="pl-start" onclick="lsStart('pl')">🎙 Listen</button>
+            <button type="button" class="ls-btn" id="pl-pause" onclick="lsPause()" style="display:none">⏸ Pause</button>
+            <button type="button" class="ls-btn" id="pl-stop" onclick="lsStop()" style="display:none">■ Stop</button>
+            <button type="button" class="ls-btn" id="pl-sum" onclick="peSummarize(this)">✨ Summarize with Claude</button>
+            <span class="ls-status" id="pl-status">Talk it through or record a 1:1, then let Claude write the entry.</span>
+          </div>
+          <div class="ls-live" id="pl-live"></div>
+          <div class="ls-draft" id="pl-draft" style="display:none"></div>
           <textarea id="pe-text" style="min-height:90px" placeholder="Ran a great lab safety refresher for the whole dept. Volunteered to mentor the new physics teacher."></textarea>
         </div>
       </div>
@@ -1729,54 +1740,81 @@ function renderAgendaOutput(text) {
 }
 
 // ── LIVE LISTENING ──
-/* The browser's own speech-to-text (Chrome / Edge) types what it hears into
-   the Raw notes box; "Clean these notes" then has Claude write it up.
-   No audio is kept. The text is autosaved as a draft (dc_notes_draft_v1) so a
-   refresh or crash mid-meeting can't lose it. */
-const LS_DRAFT_KEY='dc_notes_draft_v1';
+/* The browser's own speech-to-text (Chrome / Edge) types what it hears into a
+   notes box; Claude then writes it up. No audio is kept. Used in two places,
+   each with its own controls (prefix) and its own autosaved draft so a
+   refresh or crash mid-conversation can't lose the text:
+     ls → Notes cleaner "Raw notes"   (draft dc_notes_draft_v1)
+     pl → People log "What happened"  (draft dc_people_draft_v1)
+   Only one can listen at a time. */
 const LS_SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let lsRec=null, lsState='off', lsHeard=false, lsStartedAt=0, lsLastStamp=0, lsTimer=null, lsWake=null, lsErrors=0, lsDraftT=null;
+const LS_CFG={
+  ls:{ta:'nt-raw', key:'dc_notes_draft_v1', extra:['nt-date','nt-type','nt-attendees'],
+      what:'notes', after:'Fix any names it misheard, add attendees below, then click "Clean these notes".'},
+  pl:{ta:'pe-text', key:'dc_people_draft_v1', extra:['pe-person'],
+      what:'notes', after:'Click "✨ Summarize with Claude" to turn it into a log entry, or edit it yourself.'}
+};
+const LS_DRAFT_KEY=LS_CFG.ls.key;
+let lsP='ls';                                  // which box is listening
+const lsHeardBy={ls:false,pl:false};           // has speech-to-text gone into this box?
+let lsRec=null, lsState='off', lsStartedAt=0, lsLastStamp=0, lsTimer=null, lsWake=null, lsErrors=0, lsNote='';
+const lsDraftT={};
+// Notes cleaner reads this when writing Claude's instructions
+Object.defineProperty(window,'lsHeard',{get:()=>lsHeardBy.ls,set:v=>{lsHeardBy.ls=!!v;},configurable:true});
 
 function lsEl(id){return document.getElementById(id);}
 function lsClock(){return new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});}
 function lsElapsed(){const s=Math.floor((Date.now()-lsStartedAt)/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
 
 function initListen(){
-  const ta=lsEl('nt-raw');
-  if(ta)ta.addEventListener('input',lsSaveDraftSoon);
-  if(!LS_SR){
-    lsEl('ls-start').disabled=true;
-    lsEl('ls-status').textContent='Listening works in Chrome or Edge on a laptop. You can still type or paste notes here.';
-  }
-  // Offer back notes from a meeting that was interrupted (refresh, crash, closed tab)
-  let d=null; try{d=JSON.parse(localStorage.getItem(LS_DRAFT_KEY));}catch(e){}
-  if(d&&d.text&&ta&&!ta.value.trim()&&Date.now()-d.at<3*86400e3){
-    ta.value=d.text; lsHeard=!!d.heard;
-    ['date','type','attendees'].forEach(f=>{const el=lsEl('nt-'+f); if(el&&d[f]&&!el.value)el.value=d[f];});
-    const box=lsEl('ls-draft');
-    box.innerHTML='Brought back your unfinished notes from '+new Date(d.at).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'})+'.<button type="button" onclick="lsDiscardDraft()">Clear them</button>';
-    box.style.display='';
-  }
+  Object.entries(LS_CFG).forEach(([p,c])=>{
+    const ta=lsEl(c.ta); if(!ta||!lsEl(p+'-start'))return;
+    ta.addEventListener('input',()=>lsSaveDraftSoon(p));
+    if(!LS_SR){
+      lsEl(p+'-start').disabled=true;
+      lsEl(p+'-status').textContent='Listening works in Chrome or Edge on a laptop. You can still type here.';
+    }
+    // Offer back text from a conversation that was interrupted (refresh, crash, closed tab)
+    let d=null; try{d=JSON.parse(localStorage.getItem(c.key));}catch(e){}
+    if(d&&d.text&&!ta.value.trim()&&Date.now()-d.at<3*86400e3){
+      ta.value=d.text; lsHeardBy[p]=!!d.heard;
+      c.extra.forEach(id=>{const el=lsEl(id); if(el&&d[id]&&!el.value)el.value=d[id];});
+      // drafts saved by the first version used short field names
+      if(p==='ls')['date','type','attendees'].forEach(f=>{const el=lsEl('nt-'+f); if(el&&d[f]&&!el.value)el.value=d[f];});
+      const box=lsEl(p+'-draft');
+      if(box){
+        box.innerHTML='Brought back your unfinished '+c.what+' from '+new Date(d.at).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'})+'.<button type="button" onclick="lsDiscardDraft(\''+p+'\')">Clear them</button>';
+        box.style.display='';
+      }
+    }
+  });
 }
-function lsSaveDraftSoon(){clearTimeout(lsDraftT);lsDraftT=setTimeout(lsSaveDraft,800);}
-function lsSaveDraft(){
-  const ta=lsEl('nt-raw'); if(!ta)return;
+function lsSaveDraftSoon(p){p=p||lsP;clearTimeout(lsDraftT[p]);lsDraftT[p]=setTimeout(()=>lsSaveDraft(p),800);}
+function lsSaveDraft(p){
+  p=p||lsP; const c=LS_CFG[p], ta=lsEl(c.ta); if(!ta)return;
   try{
-    if(!ta.value.trim()){localStorage.removeItem(LS_DRAFT_KEY);return;}
-    localStorage.setItem(LS_DRAFT_KEY,JSON.stringify({text:ta.value,heard:lsHeard,at:Date.now(),
-      date:lsEl('nt-date').value,type:lsEl('nt-type').value,attendees:lsEl('nt-attendees').value}));
+    if(!ta.value.trim()){localStorage.removeItem(c.key);return;}
+    const d={text:ta.value,heard:lsHeardBy[p],at:Date.now()};
+    c.extra.forEach(id=>{const el=lsEl(id); if(el)d[id]=el.value;});
+    localStorage.setItem(c.key,JSON.stringify(d));
   }catch(e){}
 }
-function lsDiscardDraft(){
-  if(!confirm('Clear the brought-back notes from the box?'))return;
-  lsEl('nt-raw').value=''; lsHeard=false;
-  try{localStorage.removeItem(LS_DRAFT_KEY);}catch(e){}
-  lsEl('ls-draft').style.display='none';
+/* Called once the text has been saved for real (archive / people log) */
+function lsClearDraft(p){
+  try{localStorage.removeItem(LS_CFG[p].key);}catch(e){}
+  lsHeardBy[p]=false;
+  const b=lsEl(p+'-draft'); if(b)b.style.display='none';
+}
+function lsDiscardDraft(p){
+  p=p||'ls';
+  if(!confirm('Clear the brought-back '+LS_CFG[p].what+' from the box?'))return;
+  lsEl(LS_CFG[p].ta).value='';
+  lsClearDraft(p);
 }
 
 /* Add heard text to the end of the box without disturbing anything you're typing */
 function lsAppend(text){
-  const ta=lsEl('nt-raw'); text=text.trim(); if(!text)return;
+  const ta=lsEl(LS_CFG[lsP].ta); text=text.trim(); if(!ta||!text)return;
   const typing=document.activeElement===ta, s=ta.selectionStart, e=ta.selectionEnd;
   let add='';
   if(!lsLastStamp||Date.now()-lsLastStamp>60000){        // a time mark about once a minute
@@ -1785,7 +1823,7 @@ function lsAppend(text){
   }else add+=' ';
   ta.value=ta.value.replace(/\s+$/,'')+add+text.charAt(0).toUpperCase()+text.slice(1)+(/[.?!]$/.test(text)?'':'.');
   if(typing)ta.setSelectionRange(s,e); else ta.scrollTop=ta.scrollHeight;
-  lsHeard=true; lsSaveDraftSoon();
+  lsHeardBy[lsP]=true; lsSaveDraftSoon(lsP);
 }
 
 function lsMakeRec(){
@@ -1797,22 +1835,22 @@ function lsMakeRec(){
       const res=ev.results[i];
       if(res.isFinal)lsAppend(res[0].transcript); else interim+=res[0].transcript;
     }
-    lsEl('ls-live').textContent=interim?'…'+interim:'';
+    const live=lsEl(lsP+'-live'); if(live)live.textContent=interim?'…'+interim:'';
     lsErrors=0;
   };
   r.onerror=ev=>{
     if(ev.error==='no-speech'||ev.error==='aborted')return;
     if(ev.error==='not-allowed'||ev.error==='service-not-allowed'){
       lsStop(true);
-      lsEl('ls-status').textContent='The microphone is blocked. Click the 🔒 / mic icon in the address bar, allow the microphone for this site, then try again.';
+      lsEl(lsP+'-status').textContent='The microphone is blocked. Click the 🔒 / mic icon in the address bar, allow the microphone for this site, then try again.';
       return;
     }
-    if(ev.error==='audio-capture'){lsStop(true);lsEl('ls-status').textContent='No microphone found. Plug one in or check your sound settings.';return;}
+    if(ev.error==='audio-capture'){lsStop(true);lsEl(lsP+'-status').textContent='No microphone found. Plug one in or check your sound settings.';return;}
     lsErrors++;   // 'network' etc. — onend will retry
   };
   // Chrome ends recognition after silences or ~a minute: quietly restart while still listening
   r.onend=()=>{
-    lsEl('ls-live').textContent='';
+    const live=lsEl(lsP+'-live'); if(live)live.textContent='';
     if(lsState!=='on')return;
     if(lsErrors>5){lsPause('Lost the connection to speech-to-text (it needs the internet). Click ▶ Resume to try again.');return;}
     setTimeout(lsKick, lsErrors?1500:150);
@@ -1824,21 +1862,28 @@ function lsKick(tries){
   if(lsState!=='on')return;
   try{lsRec.start();}catch(e){ if((tries||0)<10)setTimeout(()=>lsKick((tries||0)+1),300); }
 }
-let lsNote='';
 
 function lsUpdateUI(){
   const on=lsState==='on', paused=lsState==='paused', active=on||paused;
-  const start=lsEl('ls-start'), pause=lsEl('ls-pause'), stop=lsEl('ls-stop'), st=lsEl('ls-status');
-  start.style.display=active?'none':''; start.classList.toggle('on',false);
-  pause.style.display=active?'':'none'; pause.textContent=paused?'▶ Resume':'⏸ Pause';
-  stop.style.display=active?'':'none';
-  st.classList.toggle('paused',paused);
-  if(on)st.innerHTML='<span class="dot"></span>Listening · '+lsElapsed()+' — keep this tab open. You can type in the box too.';
-  else if(paused)st.innerHTML='<span class="dot"></span>'+(lsNote?escapeHtml(lsNote):'Paused · '+lsElapsed()+' — nothing is being heard.');
+  Object.keys(LS_CFG).forEach(p=>{
+    const start=lsEl(p+'-start'), pause=lsEl(p+'-pause'), stop=lsEl(p+'-stop'), st=lsEl(p+'-status');
+    if(!start)return;
+    const mine=active&&p===lsP;
+    start.style.display=mine?'none':'';
+    pause.style.display=mine?'':'none'; pause.textContent=paused?'▶ Resume':'⏸ Pause';
+    stop.style.display=mine?'':'none';
+    st.classList.toggle('paused',mine&&paused);
+    if(!mine)return;
+    if(on)st.innerHTML='<span class="dot"></span>Listening · '+lsElapsed()+' — keep this tab open. You can type in the box too.';
+    else st.innerHTML='<span class="dot"></span>'+(lsNote?escapeHtml(lsNote):'Paused · '+lsElapsed()+' — nothing is being heard.');
+  });
 }
 
-async function lsStart(){
+async function lsStart(p){
   if(!LS_SR)return;
+  p=p||lsP;
+  if(lsState!=='off'&&p!==lsP){ lsStop(); await new Promise(r=>setTimeout(r,250)); }  // move the mic to this box
+  lsP=p;
   if(!lsStartedAt)lsStartedAt=Date.now();
   lsLastStamp=0; lsErrors=0; lsNote='';
   lsRec=lsRec||lsMakeRec();
@@ -1849,22 +1894,24 @@ async function lsStart(){
   lsUpdateUI();
 }
 function lsPause(note){
-  if(lsState==='paused'&&typeof note!=='string'){lsStart();return;}
+  if(lsState==='paused'&&typeof note!=='string'){lsStart(lsP);return;}
+  if(lsState==='off')return;
   lsState='paused'; lsNote=typeof note==='string'?note:'';
   try{lsRec&&lsRec.stop();}catch(e){}
   lsUpdateUI();
 }
 function lsStop(silent){
+  const p=lsP;
   lsState='off';
   try{lsRec&&lsRec.stop();}catch(e){}
   clearInterval(lsTimer);
   try{lsWake&&lsWake.release();}catch(e){} lsWake=null;
-  lsEl('ls-live').textContent='';
-  lsSaveDraft();
+  const live=lsEl(p+'-live'); if(live)live.textContent='';
+  lsSaveDraft(p);
   const mins=lsStartedAt?Math.max(1,Math.round((Date.now()-lsStartedAt)/60000)):0;
   lsStartedAt=0;
   lsUpdateUI();
-  if(!silent)lsEl('ls-status').textContent='Stopped after about '+mins+' min. Fix any names it misheard, add attendees below, then click "Clean these notes".';
+  if(silent!==true)lsEl(p+'-status').textContent='Stopped after about '+mins+' min. '+LS_CFG[p].after;
 }
 // Screen lock is dropped when the tab is hidden; ask again when it comes back
 document.addEventListener('visibilitychange',async()=>{
@@ -1872,7 +1919,7 @@ document.addEventListener('visibilitychange',async()=>{
     try{lsWake=await navigator.wakeLock.request('screen');}catch(e){}
   }
 });
-window.addEventListener('beforeunload',e=>{ if(lsState!=='off'){lsSaveDraft();e.preventDefault();e.returnValue='';} });
+window.addEventListener('beforeunload',e=>{ if(lsState!=='off'){lsSaveDraft(lsP);e.preventDefault();e.returnValue='';} });
 
 // ── NOTES CLEANER ──
 async function runNotes() {
@@ -2007,7 +2054,7 @@ function saveToArchive(kind, btn) {
 
   persistArchive();
   // The notes are safely in the archive now, so the unfinished-notes draft can go
-  if (!isAgenda) { try { localStorage.removeItem('dc_notes_draft_v1'); } catch(e) {} const db=document.getElementById('ls-draft'); if(db) db.style.display='none'; }
+  if (!isAgenda && typeof lsClearDraft === 'function') lsClearDraft('ls');
   if (btn) {
     const orig = btn.textContent;
     btn.textContent = '✓ Saved to archive';
@@ -2875,13 +2922,81 @@ function savePeopleEntry() {
   people.unshift({ id:'p'+Date.now(), person, text, cat:peCat, date, savedAt:Date.now() });
   persistPeople();
 
+  if (typeof lsState !== 'undefined' && lsState !== 'off' && lsP === 'pl') lsStop(true);
   document.getElementById('pe-text').value = '';
   document.getElementById('pe-person').value = '';
+  if (typeof lsClearDraft === 'function') lsClearDraft('pl');
+  peUndoText = null; const u = document.getElementById('pe-undo'); if (u) u.remove();
   refreshNameList();
   renderPeople();
 
   const btn = document.querySelector('#tab-people .run-btn .btn-label');
   if (btn) { const o = btn.textContent; btn.textContent = '✓ Logged'; setTimeout(()=>btn.textContent=o, 1600); }
+}
+
+/* ✨ Summarize with Claude: turn a spoken / rambling note or a 1:1 transcript
+   into a short, factual log entry, pick the category, and (if blank) the person.
+   The original text can be brought back with Undo until the entry is logged. */
+let peUndoText = null;
+async function peSummarize(btn) {
+  const ta  = document.getElementById('pe-text');
+  const err = document.getElementById('pe-error');
+  const raw = ta.value.trim();
+  if (!raw) { showError(err, 'Say or type what happened first, then summarize.'); return; }
+  if (typeof lsState !== 'undefined' && lsState !== 'off' && lsP === 'pl') lsStop(true);
+
+  const personEl = document.getElementById('pe-person');
+  const person = personEl.value.trim();
+  const known  = [...new Set(people.map(p => p.person))].sort();
+  const heard  = typeof lsHeardBy !== 'undefined' && lsHeardBy.pl;
+
+  const system = `You help a high school department chair (La Salle, Math & Science) keep a private log about the teachers they supervise. The log is used months later for evaluations and recommendation letters, so entries must be accurate, specific and fair.
+Write only what the text supports. Never invent details, motives or judgments. Plain text, no markdown.`;
+
+  const user = `Turn this into ONE people-log entry.
+${person ? `It is about: ${person}` : 'Work out who it is about, if the text makes that clear.'}
+${known.length ? `People already in the log (use these exact spellings if one is meant): ${known.join(', ')}` : ''}
+${heard ? 'The text includes an automatic speech-to-text transcript: expect misheard words (fix them only when the meaning is obvious), missing punctuation and no speaker labels. Ignore small talk.' : ''}
+
+Category — pick the one that fits best:
+- Accomplishment: something they did well or contributed
+- Growth: progress, learning, or an area they are developing
+- Concern: a problem, missed expectation, or pattern worth documenting
+- Note: neutral information to remember
+
+Reply with ONLY this JSON, nothing else:
+{"person":"<name, or empty if unclear>","category":"Accomplishment|Growth|Concern|Note","summary":"<2-4 factual sentences: what happened, specifics such as dates, numbers, classes or outcomes, and any agreed next step. Third person, past tense.>"}
+
+TEXT
+${raw}`;
+
+  const label = btn.textContent;
+  btn.textContent = '✨ Summarizing…';
+  const res = await callClaude(system, user, btn, err);
+  btn.textContent = label;
+  if (!res) return;
+
+  let out = null;
+  try { out = JSON.parse((res.match(/\{[\s\S]*\}/) || [''])[0]); } catch (e) {}
+  if (!out || !out.summary) { showError(err, 'Claude replied in an unexpected format. Your text is unchanged — try again.'); return; }
+
+  peUndoText = ta.value;
+  ta.value = String(out.summary).trim();
+  if (PE_CATS.includes(out.category)) setPeCat(out.category);
+  if (!person && out.person) personEl.value = String(out.person).trim();
+  if (typeof lsSaveDraft === 'function') lsSaveDraft('pl');
+
+  let u = document.getElementById('pe-undo');
+  if (!u) { u = document.createElement('div'); u.id = 'pe-undo'; u.className = 'pe-undo'; ta.insertAdjacentElement('afterend', u); }
+  u.innerHTML = `Claude wrote this from your ${heard ? 'recording' : 'notes'} and picked <strong>${escapeHtml(peCat)}</strong>${!person && out.person ? ` for <strong>${escapeHtml(out.person)}</strong>` : ''} — check it, then Log it.<button type="button" onclick="peUndo()">Undo</button>`;
+  document.getElementById('pl-status').textContent = 'Summary ready below.';
+}
+function peUndo() {
+  if (peUndoText == null) return;
+  document.getElementById('pe-text').value = peUndoText;
+  peUndoText = null;
+  const u = document.getElementById('pe-undo'); if (u) u.remove();
+  if (typeof lsSaveDraft === 'function') lsSaveDraft('pl');
 }
 
 function setPeFilter(f, el) {
